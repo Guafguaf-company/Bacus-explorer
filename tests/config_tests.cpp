@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "../app/command_line.hpp"
+#include "command_line.hpp"
 
 namespace {
 

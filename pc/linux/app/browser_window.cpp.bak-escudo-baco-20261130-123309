@@ -1,4 +1,6 @@
 #include "browser_window.hpp"
+#include "bacus_location.hpp"
+#include "downloads_window.hpp"
 
 #include "bacus-core/browser_config.hpp"
 #include "internal_pages.hpp"
@@ -39,13 +41,13 @@ std::string get_homepage() {
     GKeyFile* key_file = load_preferences();
 
     std::string homepage = get_preference(
-        key_file, "general", "homepage", "about:home"
+        key_file, "general", "homepage", "about:newtab"
     );
 
     g_key_file_unref(key_file);
 
-    if (homepage.empty()) {
-        homepage = "about:home";
+    if (homepage.empty() || homepage == "about:home") {
+        homepage = "about:newtab";
     }
 
     return homepage;
@@ -82,11 +84,16 @@ std::string normalize_address(const std::string& input) {
     const auto first = input.find_first_not_of(" \t\n\r");
 
     if (first == std::string::npos) {
-        return "about:home";
+        return "about:newtab";
     }
 
     const auto last = input.find_last_not_of(" \\t\\n\\r");
     const std::string value = input.substr(first, last - first + 1);
+
+    // Compatibilidad: about:home ahora es about:newtab.
+    if (value == "about:home") {
+        return "about:newtab";
+    }
 
     // Páginas internas de Bacus.
     if (value.rfind("about:", 0) == 0) {
@@ -124,6 +131,29 @@ std::string normalize_address(const std::string& input) {
     return make_search_url(value);
 }
 
+
+std::string permission_site_name(const gchar* uri) {
+    if (!uri || !*uri) {
+        return "este sitio";
+    }
+
+    GError* error = nullptr;
+    GUri* parsed = g_uri_parse(uri, G_URI_FLAGS_NONE, &error);
+
+    if (!parsed) {
+        if (error) {
+            g_error_free(error);
+        }
+        return "este sitio";
+    }
+
+    const gchar* host = g_uri_get_host(parsed);
+    std::string result = host && *host ? host : uri;
+
+    g_uri_unref(parsed);
+    return result;
+}
+
 } // namespace
 
 struct BrowserWindow::Impl {
@@ -151,14 +181,50 @@ struct BrowserWindow::Impl {
     GtkWidget* forward_button = nullptr;
     GtkWidget* reload_button = nullptr;
     GtkWidget* status_label = nullptr;
+    std::unique_ptr<DownloadsWindow> downloads_window;
+
+    struct DownloadState {
+        WebKitDownload* download = nullptr;
+        Impl* owner = nullptr;
+
+        gulong received_handler = 0;
+        gulong failed_handler = 0;
+        gulong finished_handler = 0;
+
+        guint64 received_bytes = 0;
+        guint64 sample_bytes = 0;
+        gint64 sample_time = 0;
+        gint64 last_data_time = 0;
+        double speed_bytes_per_second = 0.0;
+
+        bool failed = false;
+        bool finished = false;
+        std::string error_message;
+    };
 
     std::vector<std::shared_ptr<TabState>> tabs;
+    std::vector<std::shared_ptr<DownloadState>> downloads;
+
+    WebKitWebContext* download_context = nullptr;
+    std::unique_ptr<BacusLocation> bacus_location;
+    gulong download_started_handler = 0;
+    guint download_speed_timer_id = 0;
 
     explicit Impl(GtkApplication* application, bool open_homepage) {
         window = gtk_application_window_new(application);
 
+        g_signal_connect(
+            window, "delete-event",
+            G_CALLBACK(+[](GtkWidget*, GdkEvent*, gpointer) -> gboolean {
+                return FALSE;
+            }),
+            nullptr
+        );
+
         gtk_window_set_title(
             GTK_WINDOW(window), "Bacus Explorer");
+
+        downloads_window = std::make_unique<DownloadsWindow>(application);
 
         gtk_window_set_default_size(
             GTK_WINDOW(window),
@@ -215,6 +281,15 @@ struct BrowserWindow::Impl {
         gtk_box_pack_start(
             GTK_BOX(toolbar), navigate_button, FALSE, FALSE, 0);
 
+        GtkWidget* downloads_button =
+            gtk_button_new_with_label("Descargas");
+
+        gtk_widget_set_tooltip_text(
+            downloads_button, "Abrir las descargas de Baco");
+
+        gtk_box_pack_start(
+            GTK_BOX(toolbar), downloads_button, FALSE, FALSE, 0);
+
         GtkWidget* new_tab_button =
             gtk_button_new_with_label("+");
 
@@ -251,6 +326,13 @@ struct BrowserWindow::Impl {
             address_entry, "activate",
             G_CALLBACK(+[](GtkEntry*, gpointer data) {
                 static_cast<Impl*>(data)->navigate();
+            }), this);
+
+        g_signal_connect(
+            downloads_button, "clicked",
+            G_CALLBACK(+[](GtkButton*, gpointer data) {
+                auto* self = static_cast<Impl*>(data);
+                self->downloads_window->show();
             }), this);
 
         g_signal_connect(
@@ -300,7 +382,171 @@ struct BrowserWindow::Impl {
                 self->update_navigation_buttons();
             }), this);
 
+        download_context = webkit_web_context_get_default();
+
+        // Proveedor de ubicación propio; no utiliza GeoClue.
+        bacus_location = std::make_unique<BacusLocation>(
+            download_context
+        );
+
+        // Rechazar conexiones con errores de certificados TLS.
+        WebKitWebsiteDataManager* website_data_manager =
+            webkit_web_context_get_website_data_manager(download_context);
+
+        webkit_website_data_manager_set_tls_errors_policy(
+            website_data_manager,
+            WEBKIT_TLS_ERRORS_POLICY_FAIL
+        );
+
+        download_started_handler = g_signal_connect(
+            download_context,
+            "download-started",
+            G_CALLBACK(+[](WebKitWebContext*, WebKitDownload* download, gpointer data) {
+                auto* self = static_cast<Impl*>(data);
+                g_print("[Bacus] download-started detectado\n");
+
+                auto state = std::make_shared<DownloadState>();
+                state->download = WEBKIT_DOWNLOAD(g_object_ref(download));
+                state->owner = self;
+                state->sample_time = g_get_monotonic_time();
+                state->last_data_time = state->sample_time;
+
+                DownloadState* current = state.get();
+
+                current->received_handler = g_signal_connect(
+                    download, "received-data",
+                    G_CALLBACK(+[](WebKitDownload*, guint64 data_length, gpointer user_data) {
+                        auto* item = static_cast<DownloadState*>(user_data);
+
+                        item->received_bytes += data_length;
+
+                        const gint64 now = g_get_monotonic_time();
+                        item->last_data_time = now;
+                        const gint64 elapsed = now - item->sample_time;
+
+                        if (elapsed >= 250000) {
+                            const guint64 difference =
+                                item->received_bytes - item->sample_bytes;
+
+                            item->speed_bytes_per_second =
+                                static_cast<double>(difference) * 1000000.0 /
+                                static_cast<double>(elapsed);
+
+                            item->sample_bytes = item->received_bytes;
+                            item->sample_time = now;
+
+                            item->owner->update_download_status();
+                        }
+                    }),
+                    current
+                );
+
+                current->failed_handler = g_signal_connect(
+                    download, "failed",
+                    G_CALLBACK(+[](WebKitDownload*, GError* error, gpointer user_data) {
+                        auto* item = static_cast<DownloadState*>(user_data);
+
+                        item->failed = true;
+                        item->speed_bytes_per_second = 0.0;
+
+                        if (error && error->message) {
+                            item->error_message = error->message;
+                        }
+
+                        item->owner->update_download_status();
+                    }),
+                    current
+                );
+
+                current->finished_handler = g_signal_connect(
+                    download, "finished",
+                    G_CALLBACK(+[](WebKitDownload*, gpointer user_data) {
+                        auto* item = static_cast<DownloadState*>(user_data);
+
+                        item->finished = true;
+                        item->speed_bytes_per_second = 0.0;
+
+                        item->owner->update_download_status();
+                    }),
+                    current
+                );
+
+                self->downloads.push_back(std::move(state));
+                self->update_download_status();
+            }),
+            this
+        );
+
+        download_speed_timer_id = g_timeout_add(
+            250,
+            +[](gpointer data) -> gboolean {
+                auto* self = static_cast<Impl*>(data);
+                const gint64 now = g_get_monotonic_time();
+                bool changed = false;
+
+                for (const auto& item : self->downloads) {
+                    if (!item->finished && !item->failed &&
+                        item->speed_bytes_per_second > 0.0 &&
+                        now - item->last_data_time >= 750000) {
+                        item->speed_bytes_per_second = 0.0;
+                        changed = true;
+                    }
+                }
+
+                if (changed) {
+                    self->update_download_status();
+                }
+
+                return G_SOURCE_CONTINUE;
+            },
+            this
+        );
+
         add_tab(open_homepage ? get_homepage() : "about:newtab");
+    }
+
+    ~Impl() {
+        if (download_speed_timer_id != 0) {
+            g_source_remove(download_speed_timer_id);
+            download_speed_timer_id = 0;
+        }
+
+        if (download_context && download_started_handler != 0 &&
+            g_signal_handler_is_connected(
+                download_context, download_started_handler)) {
+            g_signal_handler_disconnect(
+                download_context, download_started_handler);
+        }
+
+        for (const auto& item : downloads) {
+            if (!item->download) {
+                continue;
+            }
+
+            if (item->received_handler &&
+                g_signal_handler_is_connected(
+                    item->download, item->received_handler)) {
+                g_signal_handler_disconnect(
+                    item->download, item->received_handler);
+            }
+
+            if (item->failed_handler &&
+                g_signal_handler_is_connected(
+                    item->download, item->failed_handler)) {
+                g_signal_handler_disconnect(
+                    item->download, item->failed_handler);
+            }
+
+            if (item->finished_handler &&
+                g_signal_handler_is_connected(
+                    item->download, item->finished_handler)) {
+                g_signal_handler_disconnect(
+                    item->download, item->finished_handler);
+            }
+
+            g_object_unref(item->download);
+            item->download = nullptr;
+        }
     }
 
     std::shared_ptr<TabState> current_tab() {
@@ -318,6 +564,76 @@ struct BrowserWindow::Impl {
     void set_status(const std::string& message) {
         gtk_label_set_text(
             GTK_LABEL(status_label), message.c_str());
+    }
+
+    void update_download_status() {
+        std::size_t active = 0;
+        double total_speed = 0.0;
+
+        std::vector<DownloadViewItem> visual_items;
+        visual_items.reserve(downloads.size());
+
+        for (const auto& item : downloads) {
+            DownloadViewItem visual;
+
+            visual.filename = "Descarga";
+
+            if (item->download) {
+                WebKitURIResponse* response =
+                    webkit_download_get_response(item->download);
+
+                if (response) {
+                    const gchar* suggested =
+                        webkit_uri_response_get_suggested_filename(
+                            response);
+
+                    if (suggested && *suggested) {
+                        visual.filename = suggested;
+                    }
+                }
+
+                visual.progress =
+                    webkit_download_get_estimated_progress(
+                        item->download);
+            }
+
+            if (!(visual.progress >= 0.0)) {
+                visual.progress = 0.0;
+            }
+
+            if (visual.progress > 1.0) {
+                visual.progress = 1.0;
+            }
+
+            if (item->finished) {
+                visual.progress = 1.0;
+                visual.status = DownloadVisualStatus::Completed;
+            } else if (item->failed) {
+                visual.status = DownloadVisualStatus::Failed;
+            } else {
+                visual.status = DownloadVisualStatus::Active;
+                ++active;
+                total_speed += item->speed_bytes_per_second;
+            }
+
+            visual.speed_bytes_per_second =
+                item->speed_bytes_per_second;
+
+            visual_items.push_back(std::move(visual));
+        }
+
+        if (downloads_window) {
+            downloads_window->update(visual_items);
+        }
+
+        gchar* message = g_strdup_printf(
+            "Descargas activas: %zu | Velocidad: %.1f KB/s",
+            active,
+            total_speed / 1024.0
+        );
+
+        set_status(message);
+        g_free(message);
     }
 
     void update_address() {
@@ -370,7 +686,16 @@ struct BrowserWindow::Impl {
             tab->internal_page = nullptr;
         }
 
-        tab->internal_page = create_internal_page(uri);
+        std::weak_ptr<TabState> weak_tab = tab;
+
+        tab->internal_page = create_internal_page(
+            uri,
+            [this, weak_tab](const std::string& destination) {
+                if (auto target = weak_tab.lock()) {
+                    navigate_to(target, destination);
+                }
+            }
+        );
 
         if (!tab->internal_page) {
             tab->internal_page = gtk_label_new(
@@ -587,6 +912,162 @@ struct BrowserWindow::Impl {
 
                 return FALSE;
             }), tab.get());
+
+
+        // Centro inicial de permisos: autorización explícita por solicitud.
+        g_signal_connect(
+            tab->web_view, "permission-request",
+            G_CALLBACK(+[](
+                WebKitWebView* view,
+                WebKitPermissionRequest* request,
+                gpointer data
+            ) -> gboolean {
+                auto* tab = static_cast<TabState*>(data);
+
+                std::string permission;
+
+                if (WEBKIT_IS_GEOLOCATION_PERMISSION_REQUEST(request)) {
+                    permission = "ubicación";
+                } else if (WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request)) {
+                    const gboolean audio =
+                        webkit_user_media_permission_is_for_audio_device(
+                            WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request));
+
+                    const gboolean video =
+                        webkit_user_media_permission_is_for_video_device(
+                            WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request));
+
+                    const gboolean display =
+                        webkit_user_media_permission_is_for_display_device(
+                            WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request));
+
+                    if (display) {
+                        webkit_permission_request_deny(request);
+                        tab->owner->set_status(
+                            "Captura de pantalla bloqueada");
+                        return TRUE;
+                    }
+
+                    if (audio && video) {
+                        permission = "cámara y micrófono";
+                    } else if (audio) {
+                        permission = "micrófono";
+                    } else if (video) {
+                        permission = "cámara";
+                    } else {
+                        webkit_permission_request_deny(request);
+                        return TRUE;
+                    }
+                } else if (
+                    WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request)
+                ) {
+                    permission = "notificaciones";
+                } else {
+                    // Cualquier permiso desconocido se rechaza.
+                    webkit_permission_request_deny(request);
+                    tab->owner->set_status(
+                        "Solicitud de permiso desconocida bloqueada");
+                    return TRUE;
+                }
+
+                const gchar* uri = webkit_web_view_get_uri(view);
+                const std::string site = permission_site_name(uri);
+
+                GtkWidget* dialog = gtk_message_dialog_new(
+                    GTK_WINDOW(tab->owner->window),
+                    GTK_DIALOG_MODAL,
+                    GTK_MESSAGE_QUESTION,
+                    GTK_BUTTONS_NONE,
+                    "Solicitud de permiso"
+                );
+
+                gtk_message_dialog_format_secondary_text(
+                    GTK_MESSAGE_DIALOG(dialog),
+                    "%s solicita acceso a: %s.\n\n"
+                    "¿Querés permitirlo?",
+                    site.c_str(),
+                    permission.c_str()
+                );
+
+                gtk_dialog_add_button(
+                    GTK_DIALOG(dialog),
+                    "Bloquear",
+                    GTK_RESPONSE_REJECT
+                );
+
+                gtk_dialog_add_button(
+                    GTK_DIALOG(dialog),
+                    "Permitir",
+                    GTK_RESPONSE_ACCEPT
+                );
+
+                gtk_dialog_set_default_response(
+                    GTK_DIALOG(dialog),
+                    GTK_RESPONSE_REJECT
+                );
+
+                const gint response = gtk_dialog_run(
+                    GTK_DIALOG(dialog)
+                );
+
+                gtk_widget_destroy(dialog);
+
+                if (response == GTK_RESPONSE_ACCEPT) {
+                    webkit_permission_request_allow(request);
+                    tab->owner->set_status(
+                        "Permiso concedido temporalmente");
+                } else {
+                    webkit_permission_request_deny(request);
+                    tab->owner->set_status(
+                        "Permiso bloqueado");
+                }
+
+                return TRUE;
+            }),
+            tab.get()
+        );
+
+        // Nunca continuar silenciosamente ante un error de certificado.
+        g_signal_connect(
+            tab->web_view, "load-failed-with-tls-errors",
+            G_CALLBACK(+[](
+                WebKitWebView*,
+                const gchar* failing_uri,
+                GTlsCertificate*,
+                GTlsCertificateFlags,
+                gpointer data
+            ) -> gboolean {
+                auto* tab = static_cast<TabState*>(data);
+
+                const std::string site =
+                    permission_site_name(failing_uri);
+
+                tab->owner->set_status(
+                    "Conexión bloqueada: error de certificado TLS");
+
+                GtkWidget* dialog = gtk_message_dialog_new(
+                    GTK_WINDOW(tab->owner->window),
+                    GTK_DIALOG_MODAL,
+                    GTK_MESSAGE_WARNING,
+                    GTK_BUTTONS_CLOSE,
+                    "Conexión bloqueada"
+                );
+
+                gtk_message_dialog_format_secondary_text(
+                    GTK_MESSAGE_DIALOG(dialog),
+                    "No se pudo verificar correctamente el certificado "
+                    "de seguridad de %s.\n\n"
+                    "Bacus Explorer bloqueó la conexión para protegerte.",
+                    site.c_str()
+                );
+
+                gtk_dialog_run(GTK_DIALOG(dialog));
+                gtk_widget_destroy(dialog);
+
+                return TRUE;
+            }),
+            tab.get()
+        );
 
         tab->tab_label = gtk_box_new(
             GTK_ORIENTATION_HORIZONTAL, 5);

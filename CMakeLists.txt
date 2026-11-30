@@ -15,57 +15,75 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CTest)
-
-# --------------------------------------------------
-# PLATFORM DETECTION
-# --------------------------------------------------
+include(GNUInstallDirs)
 
 message(STATUS "Bacus Explorer ${PROJECT_VERSION}")
 message(STATUS "Platform: ${CMAKE_SYSTEM_NAME}")
 message(STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR}")
 message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
 
-if(NOT CMAKE_SYSTEM_NAME MATCHES
-    "^(Linux|Windows|Darwin|FreeBSD|OpenBSD|NetBSD)$"
+# --------------------------------------------------
+# CURRENT IMPLEMENTED PLATFORM: LINUX
+# --------------------------------------------------
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR
+        "This version currently implements Linux only. "
+        "Other platform backends are planned."
+    )
+endif()
+
+# --------------------------------------------------
+# DIRECTORIES
+# --------------------------------------------------
+
+set(BACUS_PC_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/pc"
 )
-    message(FATAL_ERROR
-        "Unsupported platform: ${CMAKE_SYSTEM_NAME}"
-    )
-endif()
+
+set(BACUS_LINUX_DIR
+    "${BACUS_PC_DIR}/linux"
+)
+
+set(BACUS_APP_DIR
+    "${BACUS_LINUX_DIR}/app"
+)
+
+set(BACUS_COMMON_CORE_DIR
+    "${BACUS_PC_DIR}/common/core"
+)
 
 # --------------------------------------------------
-# BROWSER ENGINE BACKEND
+# DEPENDENCIES
 # --------------------------------------------------
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+find_package(PkgConfig REQUIRED)
 
-    set(BACUS_BROWSER_BACKEND "WebKitGTK")
+pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET
+    gtk+-3.0
+)
 
-    find_package(PkgConfig REQUIRED)
+pkg_check_modules(WEBKITGTK REQUIRED IMPORTED_TARGET
+    webkit2gtk-4.1
+)
 
-    pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET
-        gtk+-3.0
-    )
+pkg_check_modules(LIBSOUP REQUIRED IMPORTED_TARGET
+    libsoup-3.0
+)
 
-    pkg_check_modules(WEBKITGTK REQUIRED IMPORTED_TARGET
-        webkit2gtk-4.1
-    )
+pkg_check_modules(JSONGLIB REQUIRED IMPORTED_TARGET
+    json-glib-1.0
+)
 
-else()
-
-    message(FATAL_ERROR
-        "Bacus Explorer currently implements the WebKitGTK backend on Linux. "
-        "A native browser backend for ${CMAKE_SYSTEM_NAME} has not been implemented yet."
-    )
-
-endif()
+set(BACUS_BROWSER_BACKEND "WebKitGTK")
 
 # --------------------------------------------------
-# COMMON INCLUDE DIRECTORIES
+# INCLUDE DIRECTORIES
 # --------------------------------------------------
 
 set(BACUS_INCLUDE_DIRS
-    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${BACUS_APP_DIR}"
+    "${BACUS_COMMON_CORE_DIR}"
 )
 
 # --------------------------------------------------
@@ -76,11 +94,11 @@ if(BUILD_TESTING)
 
     add_executable(bacus-config-tests
         tests/config_tests.cpp
-        app/command_line.cpp
+        "${BACUS_APP_DIR}/command_line.cpp"
     )
 
     target_include_directories(bacus-config-tests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}"
+        ${BACUS_INCLUDE_DIRS}
     )
 
     if(MSVC)
@@ -108,11 +126,13 @@ endif()
 # --------------------------------------------------
 
 add_executable(bacus-explorer
-    app/main.cpp
-    app/command_line.cpp
-    app/preferences.cpp
-    app/browser_window.cpp
-    app/internal_pages.cpp
+    "${BACUS_APP_DIR}/main.cpp"
+    "${BACUS_APP_DIR}/command_line.cpp"
+    "${BACUS_APP_DIR}/preferences.cpp"
+    "${BACUS_APP_DIR}/browser_window.cpp"
+    "${BACUS_APP_DIR}/internal_pages.cpp"
+    "${BACUS_APP_DIR}/downloads_window.cpp"
+    "${BACUS_APP_DIR}/bacus_location.cpp"
 )
 
 target_include_directories(bacus-explorer PRIVATE
@@ -130,6 +150,26 @@ target_compile_definitions(bacus-explorer PRIVATE
 target_link_libraries(bacus-explorer PRIVATE
     PkgConfig::GTK3
     PkgConfig::WEBKITGTK
+    PkgConfig::LIBSOUP
+    PkgConfig::JSONGLIB
+)
+
+# --------------------------------------------------
+# LINUX DESKTOP INTEGRATION
+# --------------------------------------------------
+
+install(TARGETS bacus-explorer
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+install(FILES
+    "${BACUS_LINUX_DIR}/resources/bacus-explorer.desktop"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+)
+
+install(FILES
+    "${BACUS_LINUX_DIR}/resources/icons/hicolor/256x256/apps/bacus-explorer.png"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
 )
 
 # --------------------------------------------------
@@ -137,20 +177,16 @@ target_link_libraries(bacus-explorer PRIVATE
 # --------------------------------------------------
 
 if(MSVC)
-
     target_compile_options(bacus-explorer PRIVATE
         /W4
         /permissive-
     )
-
 else()
-
     target_compile_options(bacus-explorer PRIVATE
         -Wall
         -Wextra
         -Wpedantic
     )
-
 endif()
 
 # --------------------------------------------------

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Bacus Explorer
+GenericName=Web Browser
+Comment=Navegador web de Guafguaf Company
+Exec=bacus-explorer
+Icon=bacus-explorer
+Terminal=false
+Categories=Network;WebBrowser;
+StartupNotify=true
+StartupWMClass=com.guafguaf.bacus-explorer
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

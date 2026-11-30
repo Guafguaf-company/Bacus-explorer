@@ -2,6 +2,7 @@
 #include "command_line.hpp"
 
 #include <gtk/gtk.h>
+#include <webkit2/webkit2.h>
 
 #include <iostream>
 #include <memory>
@@ -11,9 +12,15 @@
 namespace {
 
 void on_application_activate(GtkApplication* application, gpointer) {
-    if (g_object_get_data(
+    auto* existing = static_cast<bacus::app::BrowserWindow*>(
+        g_object_get_data(
             G_OBJECT(application),
-            "bacus-browser-window") != nullptr) {
+            "bacus-browser-window"
+        )
+    );
+
+    if (existing != nullptr) {
+        existing->show();
         return;
     }
 
@@ -69,7 +76,57 @@ int main(int argc, char** argv) {
     }
 
     try {
-        GtkApplication* application = gtk_application_new(
+        // Base de datos persistente de favicons de WebKitGTK.
+       gchar* favicon_dir = g_build_filename(
+           g_get_user_cache_dir(),
+           "bacus-explorer",
+           "favicons",
+           nullptr
+       );
+
+       if (g_mkdir_with_parents(favicon_dir, 0700) == 0) {
+           webkit_web_context_set_favicon_database_directory(
+               webkit_web_context_get_default(),
+               favicon_dir
+           );
+       }
+
+       g_free(favicon_dir);
+
+       // Almacenamiento persistente de cookies para conservar sesiones.
+       gchar* profile_dir = g_build_filename(
+           g_get_user_data_dir(),
+           "bacus-explorer",
+           nullptr
+       );
+
+       if (g_mkdir_with_parents(profile_dir, 0700) == 0) {
+           gchar* cookies_file = g_build_filename(
+               profile_dir,
+               "cookies.sqlite",
+               nullptr
+           );
+
+           WebKitCookieManager* cookie_manager =
+               webkit_web_context_get_cookie_manager(
+                   webkit_web_context_get_default()
+               );
+
+           webkit_cookie_manager_set_persistent_storage(
+               cookie_manager,
+               cookies_file,
+               WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE
+           );
+
+           g_print("[Bacus] Almacenamiento persistente de cookies configurado.\n");
+           g_free(cookies_file);
+       } else {
+           g_warning("[Bacus] No se pudo crear el directorio del perfil.");
+       }
+
+       g_free(profile_dir);
+
+       GtkApplication* application = gtk_application_new(
             "com.guafguaf.bacus-explorer",
             G_APPLICATION_DEFAULT_FLAGS
         );

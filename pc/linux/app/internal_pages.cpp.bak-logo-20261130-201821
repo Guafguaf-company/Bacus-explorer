@@ -1,5 +1,7 @@
 
 #include "internal_pages.hpp"
+
+#include <utility>
 #include "preferences.hpp"
 
 #include "bacus-core/browser_config.hpp"
@@ -7,6 +9,7 @@
 #include <gtk/gtk.h>
 
 #include <string>
+#include <vector>
 
 namespace bacus::app {
 
@@ -123,7 +126,7 @@ void save_preferences(GtkButton*, gpointer user_data) {
 void reset_preferences(GtkButton*, gpointer user_data) {
     auto* p = static_cast<PreferencesWidgets*>(user_data);
 
-    gtk_entry_set_text(GTK_ENTRY(p->homepage), "about:home");
+    gtk_entry_set_text(GTK_ENTRY(p->homepage), "about:newtab");
 
     // Google es el buscador predeterminado.
     gtk_combo_box_set_active(GTK_COMBO_BOX(p->search_engine), 0);
@@ -232,8 +235,15 @@ GtkWidget* create_config_page() {
 
     p->homepage = gtk_entry_new();
 
-    gtk_entry_set_text(GTK_ENTRY(p->homepage),
-                       bacus::app::get_preference(key_file, "general", "homepage", "about:home").c_str());
+    const std::string saved_homepage =
+        bacus::app::get_preference(
+            key_file, "general", "homepage", "about:newtab");
+
+    gtk_entry_set_text(
+        GTK_ENTRY(p->homepage),
+        saved_homepage == "about:home"
+            ? "about:newtab"
+            : saved_homepage.c_str());
 
     add_setting(general_grid, 0, "Página de inicio", p->homepage);
 
@@ -312,7 +322,7 @@ GtkWidget* create_config_page() {
     gtk_entry_set_text(GTK_ENTRY(p->background_image),
                        bacus::app::get_preference(key_file, "appearance", "background_image", "").c_str());
 
-    add_setting(appearance_grid, 1, "Fondo de about:home", p->background_image);
+    add_setting(appearance_grid, 1, "Fondo de about:newtab", p->background_image);
 
     GtkWidget* background_button = gtk_button_new_with_label("Seleccionar imagen...");
 
@@ -435,7 +445,7 @@ GtkWidget* create_config_page() {
 
     GtkWidget* clima = create_section("Clima G", &clima_grid);
 
-    p->clima_enabled = gtk_check_button_new_with_label("Mostrar Clima G en about:home");
+    p->clima_enabled = gtk_check_button_new_with_label("Mostrar Clima G en about:newtab");
 
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p->clima_enabled),
                                  get_boolean(key_file, "clima_g", "enabled", true));
@@ -522,7 +532,359 @@ GtkWidget* create_config_page() {
     return scrolled;
 }
 
-GtkWidget* create_home_page() {
+
+struct BacusShortcutEntry {
+    std::string name;
+    std::string uri;
+};
+
+std::vector<BacusShortcutEntry> load_shortcuts() {
+    GKeyFile* key = load_preferences();
+    gsize name_count = 0;
+    gsize uri_count = 0;
+    GError* error = nullptr;
+
+    gchar** names = g_key_file_get_string_list(
+        key, "shortcuts", "names", &name_count, &error);
+    if (error) {
+        g_error_free(error);
+        error = nullptr;
+    }
+
+    gchar** uris = g_key_file_get_string_list(
+        key, "shortcuts", "uris", &uri_count, &error);
+    if (error) {
+        g_error_free(error);
+        error = nullptr;
+    }
+
+    std::vector<BacusShortcutEntry> result;
+
+    if (names && uris && name_count == uri_count) {
+        for (gsize i = 0; i < name_count; ++i) {
+            if (names[i] && uris[i] &&
+                *names[i] && *uris[i]) {
+                result.push_back({names[i], uris[i]});
+            }
+        }
+    }
+
+    g_strfreev(names);
+    g_strfreev(uris);
+    g_key_file_unref(key);
+
+    if (result.empty()) {
+        result = {
+            {"Google", "https://www.google.com"},
+            {"YouTube", "https://www.youtube.com"},
+            {"Wikipedia", "https://es.wikipedia.org"},
+            {"GitHub", "https://github.com"},
+            {"DuckDuckGo", "https://duckduckgo.com"},
+            {"Clima G", "https://climag.duckdns.org"}
+        };
+    }
+
+    return result;
+}
+
+void save_shortcuts(const std::vector<BacusShortcutEntry>& items) {
+    GKeyFile* key = load_preferences();
+
+    std::vector<const gchar*> names;
+    std::vector<const gchar*> uris;
+
+    for (const auto& item : items) {
+        names.push_back(item.name.c_str());
+        uris.push_back(item.uri.c_str());
+    }
+
+    g_key_file_set_string_list(
+        key, "shortcuts", "names",
+        names.data(), names.size());
+
+    g_key_file_set_string_list(
+        key, "shortcuts", "uris",
+        uris.data(), uris.size());
+
+    bacus::app::save_preferences(key);
+    g_key_file_unref(key);
+}
+
+bool edit_shortcut_dialog(
+    GtkWindow* parent,
+    const char* title,
+    BacusShortcutEntry& item
+) {
+    GtkWidget* dialog = gtk_dialog_new_with_buttons(
+        title, parent, GTK_DIALOG_MODAL,
+        "_Cancelar", GTK_RESPONSE_CANCEL,
+        "_Guardar", GTK_RESPONSE_ACCEPT,
+        nullptr);
+
+    GtkWidget* area = gtk_dialog_get_content_area(
+        GTK_DIALOG(dialog));
+
+    GtkWidget* grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 10);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    gtk_widget_set_margin_start(grid, 14);
+    gtk_widget_set_margin_end(grid, 14);
+    gtk_widget_set_margin_top(grid, 14);
+    gtk_widget_set_margin_bottom(grid, 14);
+
+    GtkWidget* name_label = gtk_label_new("Nombre:");
+    GtkWidget* uri_label = gtk_label_new("Dirección web:");
+
+    GtkWidget* name_entry = gtk_entry_new();
+    GtkWidget* uri_entry = gtk_entry_new();
+
+    gtk_entry_set_text(
+        GTK_ENTRY(name_entry), item.name.c_str());
+
+    gtk_entry_set_text(
+        GTK_ENTRY(uri_entry), item.uri.c_str());
+
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(name_entry), "Nombre del sitio");
+
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(uri_entry), "https://ejemplo.com");
+
+    gtk_widget_set_hexpand(name_entry, TRUE);
+    gtk_widget_set_hexpand(uri_entry, TRUE);
+
+    gtk_grid_attach(GTK_GRID(grid), name_label, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), name_entry, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), uri_label, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), uri_entry, 1, 1, 1, 1);
+
+    gtk_container_add(GTK_CONTAINER(area), grid);
+    gtk_widget_show_all(dialog);
+
+    bool accepted = false;
+
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        const char* name = gtk_entry_get_text(GTK_ENTRY(name_entry));
+        const char* uri = gtk_entry_get_text(GTK_ENTRY(uri_entry));
+
+        if (name && *name && uri && *uri) {
+            std::string address(uri);
+
+            if (address.find("://") == std::string::npos) {
+                address = "https://" + address;
+            }
+
+            if (address.rfind("https://", 0) == 0 ||
+                address.rfind("http://", 0) == 0) {
+                item.name = name;
+                item.uri = address;
+                accepted = true;
+            }
+        }
+    }
+
+    gtk_widget_destroy(dialog);
+    return accepted;
+}
+
+struct ShortcutManagerState {
+    GtkWindow* parent = nullptr;
+    GtkListStore* store = nullptr;
+    GtkTreeView* view = nullptr;
+    std::vector<BacusShortcutEntry> items;
+};
+
+void refresh_shortcut_list(ShortcutManagerState* state) {
+    gtk_list_store_clear(state->store);
+
+    for (const auto& item : state->items) {
+        GtkTreeIter iter;
+        gtk_list_store_append(state->store, &iter);
+
+        gtk_list_store_set(
+            state->store, &iter,
+            0, item.name.c_str(),
+            1, item.uri.c_str(),
+            -1);
+    }
+}
+
+int selected_shortcut(ShortcutManagerState* state) {
+    GtkTreeSelection* selection =
+        gtk_tree_view_get_selection(state->view);
+
+    GtkTreeModel* model = nullptr;
+    GtkTreeIter iter;
+
+    if (!gtk_tree_selection_get_selected(
+            selection, &model, &iter)) {
+        return -1;
+    }
+
+    GtkTreePath* path = gtk_tree_model_get_path(model, &iter);
+    int* indices = gtk_tree_path_get_indices(path);
+    int result = indices ? indices[0] : -1;
+
+    gtk_tree_path_free(path);
+    return result;
+}
+
+void show_shortcut_manager(
+    GtkWindow* parent,
+    InternalPageNavigate navigate
+) {
+    GtkWidget* dialog = gtk_dialog_new_with_buttons(
+        "Administrar accesos rápidos",
+        parent,
+        GTK_DIALOG_MODAL,
+        "_Cerrar", GTK_RESPONSE_CLOSE,
+        nullptr);
+
+    auto* state = new ShortcutManagerState;
+    state->parent = parent;
+    state->items = load_shortcuts();
+
+    state->store = gtk_list_store_new(
+        2, G_TYPE_STRING, G_TYPE_STRING);
+
+    state->view = GTK_TREE_VIEW(
+        gtk_tree_view_new_with_model(
+            GTK_TREE_MODEL(state->store)));
+
+    GtkCellRenderer* renderer = gtk_cell_renderer_text_new();
+
+    gtk_tree_view_append_column(
+        state->view,
+        gtk_tree_view_column_new_with_attributes(
+            "Nombre", renderer, "text", 0, nullptr));
+
+    renderer = gtk_cell_renderer_text_new();
+
+    gtk_tree_view_append_column(
+        state->view,
+        gtk_tree_view_column_new_with_attributes(
+            "Dirección", renderer, "text", 1, nullptr));
+
+    GtkWidget* area = gtk_dialog_get_content_area(
+        GTK_DIALOG(dialog));
+
+    GtkWidget* scrolled = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_widget_set_size_request(scrolled, 580, 260);
+
+    gtk_container_add(
+        GTK_CONTAINER(scrolled), GTK_WIDGET(state->view));
+
+    gtk_box_pack_start(
+        GTK_BOX(area), scrolled, TRUE, TRUE, 10);
+
+    GtkWidget* buttons = gtk_box_new(
+        GTK_ORIENTATION_HORIZONTAL, 6);
+
+    GtkWidget* add = gtk_button_new_with_label("＋ Añadir");
+    GtkWidget* edit = gtk_button_new_with_label("Editar");
+    GtkWidget* remove = gtk_button_new_with_label("Eliminar");
+    GtkWidget* up = gtk_button_new_with_label("↑");
+    GtkWidget* down = gtk_button_new_with_label("↓");
+
+    GtkWidget* controls[] = {add, edit, remove, up, down};
+
+    for (GtkWidget* button : controls) {
+        gtk_box_pack_start(
+            GTK_BOX(buttons), button, FALSE, FALSE, 0);
+    }
+
+    gtk_box_pack_start(
+        GTK_BOX(area), buttons, FALSE, FALSE, 10);
+
+    refresh_shortcut_list(state);
+
+    g_signal_connect(add, "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto* st = static_cast<ShortcutManagerState*>(data);
+            BacusShortcutEntry item;
+
+            if (edit_shortcut_dialog(
+                    st->parent, "Añadir sitio", item)) {
+                st->items.push_back(item);
+                save_shortcuts(st->items);
+                refresh_shortcut_list(st);
+            }
+        }), state);
+
+    g_signal_connect(edit, "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto* st = static_cast<ShortcutManagerState*>(data);
+            int index = selected_shortcut(st);
+
+            if (index < 0 ||
+                index >= static_cast<int>(st->items.size())) {
+                return;
+            }
+
+            if (edit_shortcut_dialog(
+                    st->parent, "Editar sitio", st->items[index])) {
+                save_shortcuts(st->items);
+                refresh_shortcut_list(st);
+            }
+        }), state);
+
+    g_signal_connect(remove, "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto* st = static_cast<ShortcutManagerState*>(data);
+            int index = selected_shortcut(st);
+
+            if (index < 0 ||
+                index >= static_cast<int>(st->items.size())) {
+                return;
+            }
+
+            st->items.erase(st->items.begin() + index);
+            save_shortcuts(st->items);
+            refresh_shortcut_list(st);
+        }), state);
+
+    g_signal_connect(up, "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto* st = static_cast<ShortcutManagerState*>(data);
+            int index = selected_shortcut(st);
+
+            if (index <= 0) return;
+
+            std::swap(st->items[index], st->items[index - 1]);
+            save_shortcuts(st->items);
+            refresh_shortcut_list(st);
+        }), state);
+
+    g_signal_connect(down, "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto* st = static_cast<ShortcutManagerState*>(data);
+            int index = selected_shortcut(st);
+
+            if (index < 0 ||
+                index + 1 >= static_cast<int>(st->items.size())) {
+                return;
+            }
+
+            std::swap(st->items[index], st->items[index + 1]);
+            save_shortcuts(st->items);
+            refresh_shortcut_list(st);
+        }), state);
+
+    gtk_widget_show_all(dialog);
+
+    gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+
+    g_object_unref(state->store);
+    delete state;
+
+    if (navigate) {
+        navigate("about:newtab");
+    }
+}
+
+
+GtkWidget* create_home_page(InternalPageNavigate navigate) {
     GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
 
     gtk_widget_set_halign(root, GTK_ALIGN_CENTER);
@@ -535,32 +897,36 @@ GtkWidget* create_home_page() {
     gtk_widget_set_margin_top(root, 32);
     gtk_widget_set_margin_bottom(root, 32);
 
-    // Aplicar fondo local, si existe.
+    // Fondo personalizado.
     GKeyFile* key_file = bacus::app::load_preferences();
 
-    const std::string background = bacus::app::get_preference(key_file, "appearance", "background_image", "");
+    const std::string background =
+        bacus::app::get_preference(
+            key_file, "appearance", "background_image", "");
 
     g_key_file_unref(key_file);
 
-    if (!background.empty() && g_file_test(background.c_str(), G_FILE_TEST_IS_REGULAR)) {
+    if (!background.empty() &&
+        g_file_test(background.c_str(), G_FILE_TEST_IS_REGULAR)) {
         gchar* uri = g_filename_to_uri(background.c_str(), nullptr, nullptr);
 
         if (uri != nullptr) {
-            gchar* css = g_strdup_printf("box { background-image: url(\"%s\"); "
-                                         "background-size: cover; "
-                                         "background-position: center; }",
-                                         uri);
+            gchar* css = g_strdup_printf(
+                "box { background-image: url(\"%s\"); "
+                "background-size: cover; "
+                "background-position: center; }",
+                uri);
 
             GtkCssProvider* provider = gtk_css_provider_new();
 
             gtk_css_provider_load_from_data(provider, css, -1, nullptr);
 
-            gtk_style_context_add_provider(gtk_widget_get_style_context(root),
-                                           GTK_STYLE_PROVIDER(provider),
-                                           GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            gtk_style_context_add_provider(
+                gtk_widget_get_style_context(root),
+                GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 
             g_object_unref(provider);
-
             g_free(css);
             g_free(uri);
         }
@@ -568,9 +934,9 @@ GtkWidget* create_home_page() {
 
     GtkWidget* title = gtk_label_new(nullptr);
 
-    gtk_label_set_markup(GTK_LABEL(title), "<span size='xx-large' weight='bold'>"
-                                           "Bacus Explorer"
-                                           "</span>");
+    gtk_label_set_markup(
+        GTK_LABEL(title),
+        "<span size='xx-large' weight='bold'>Bacus Explorer</span>");
 
     gtk_box_pack_start(GTK_BOX(root), title, FALSE, FALSE, 0);
 
@@ -578,20 +944,235 @@ GtkWidget* create_home_page() {
 
     gtk_box_pack_start(GTK_BOX(root), subtitle, FALSE, FALSE, 0);
 
-    GtkWidget* welcome = gtk_label_new("Bienvenido a Bacus Explorer 0.1.0");
+    // Búsqueda central.
+    GtkWidget* search_title = gtk_label_new(
+        "Buscar en Internet o escribir una dirección");
 
-    gtk_box_pack_start(GTK_BOX(root), welcome, FALSE, FALSE, 12);
+    gtk_box_pack_start(GTK_BOX(root), search_title, FALSE, FALSE, 8);
 
-    GtkWidget* description = gtk_label_new("Escribe una dirección web en la barra superior "
-                                           "para comenzar.\n\n"
-                                           "El motor Chromium estará disponible en una "
-                                           "próxima etapa.");
+    GtkWidget* search_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
 
-    gtk_label_set_justify(GTK_LABEL(description), GTK_JUSTIFY_CENTER);
+    gtk_widget_set_size_request(search_row, 540, -1);
 
-    gtk_label_set_line_wrap(GTK_LABEL(description), TRUE);
+    GtkWidget* search_entry = gtk_entry_new();
 
-    gtk_box_pack_start(GTK_BOX(root), description, FALSE, FALSE, 0);
+    gtk_entry_set_placeholder_text(
+        GTK_ENTRY(search_entry), "Buscar o introducir una dirección web...");
+
+    gtk_entry_set_icon_from_icon_name(
+        GTK_ENTRY(search_entry),
+        GTK_ENTRY_ICON_PRIMARY,
+        "system-search");
+
+    gtk_widget_set_hexpand(search_entry, TRUE);
+
+    GtkWidget* search_button = gtk_button_new_with_label("Buscar");
+
+    gtk_box_pack_start(GTK_BOX(search_row), search_entry, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(search_row), search_button, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(root), search_row, FALSE, FALSE, 0);
+
+    struct SearchAction {
+        InternalPageNavigate navigate;
+        GtkWidget* entry;
+    };
+
+    auto* search_action = new SearchAction{navigate, search_entry};
+
+    g_signal_connect(
+        search_entry, "activate",
+        G_CALLBACK(+[](GtkEntry*, gpointer data) {
+            auto* action = static_cast<SearchAction*>(data);
+            const char* value =
+                gtk_entry_get_text(GTK_ENTRY(action->entry));
+
+            if (action->navigate && value && *value) {
+                action->navigate(value);
+            }
+        }),
+        search_action);
+
+    g_signal_connect(
+        search_button, "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto* action = static_cast<SearchAction*>(data);
+            const char* value =
+                gtk_entry_get_text(GTK_ENTRY(action->entry));
+
+            if (action->navigate && value && *value) {
+                action->navigate(value);
+            }
+        }),
+        search_action);
+
+    g_object_set_data_full(
+        G_OBJECT(root), "bacus-home-search-action",
+        search_action,
+        +[](gpointer data) {
+            delete static_cast<SearchAction*>(data);
+        });
+
+    // Accesos rápidos persistentes.
+    GtkWidget* manage = gtk_button_new_with_label(
+        "⚙ Administrar accesos rápidos");
+
+    gtk_widget_set_halign(manage, GTK_ALIGN_START);
+
+    struct ManagerAction {
+        InternalPageNavigate navigate;
+    };
+
+    auto* manager_action = new ManagerAction{navigate};
+
+    g_signal_connect_data(
+        manage, "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto* action = static_cast<ManagerAction*>(data);
+            show_shortcut_manager(nullptr, action->navigate);
+        }),
+        manager_action,
+        +[](gpointer data, GClosure*) {
+            delete static_cast<ManagerAction*>(data);
+        },
+        G_CONNECT_DEFAULT);
+
+    gtk_box_pack_start(
+        GTK_BOX(root), manage, FALSE, FALSE, 0);
+
+    GtkWidget* grid = gtk_grid_new();
+
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 14);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
+    gtk_widget_set_halign(grid, GTK_ALIGN_CENTER);
+
+    const auto shortcuts = load_shortcuts();
+
+    for (std::size_t i = 0; i < shortcuts.size(); ++i) {
+        const auto& shortcut = shortcuts[i];
+
+        GtkWidget* button = gtk_button_new();
+        GtkWidget* content = gtk_box_new(
+            GTK_ORIENTATION_VERTICAL, 5);
+
+        std::string symbol_text = shortcut.name.substr(0, 1);
+
+        if (shortcut.uri.find("youtube.com") != std::string::npos)
+            symbol_text = "▶";
+        else if (shortcut.uri.find("climag.duckdns.org") != std::string::npos)
+            symbol_text = "☁";
+        else if (shortcut.uri.find("github.com") != std::string::npos)
+            symbol_text = "⌘";
+
+        GtkWidget* symbol = gtk_label_new(symbol_text.c_str());
+        GtkWidget* name = gtk_label_new(shortcut.name.c_str());
+
+        GtkWidget* domain = gtk_label_new(
+            shortcut.uri.c_str());
+
+        gtk_widget_set_size_request(button, 175, 105);
+
+        gtk_widget_set_halign(symbol, GTK_ALIGN_CENTER);
+        gtk_widget_set_halign(name, GTK_ALIGN_CENTER);
+        gtk_widget_set_halign(domain, GTK_ALIGN_CENTER);
+
+        gtk_style_context_add_class(
+            gtk_widget_get_style_context(button),
+            "bacus-shortcut");
+
+        gtk_style_context_add_class(
+            gtk_widget_get_style_context(symbol),
+            "bacus-shortcut-symbol");
+
+        gtk_style_context_add_class(
+            gtk_widget_get_style_context(name),
+            "bacus-shortcut-name");
+
+        gtk_style_context_add_class(
+            gtk_widget_get_style_context(domain),
+            "bacus-shortcut-domain");
+
+        gtk_box_pack_start(
+            GTK_BOX(content), symbol, FALSE, FALSE, 0);
+
+        gtk_box_pack_start(
+            GTK_BOX(content), name, FALSE, FALSE, 0);
+
+        gtk_box_pack_start(
+            GTK_BOX(content), domain, FALSE, FALSE, 0);
+
+        gtk_container_add(GTK_CONTAINER(button), content);
+        gtk_widget_set_tooltip_text(button, shortcut.uri.c_str());
+
+        struct ShortcutAction {
+            InternalPageNavigate navigate;
+            std::string uri;
+        };
+
+        auto* action = new ShortcutAction{
+            navigate, shortcut.uri
+        };
+
+        g_signal_connect_data(
+            button, "clicked",
+            G_CALLBACK(+[](GtkButton*, gpointer data) {
+                auto* item = static_cast<ShortcutAction*>(data);
+
+                if (item->navigate) {
+                    item->navigate(item->uri);
+                }
+            }),
+            action,
+            +[](gpointer data, GClosure*) {
+                delete static_cast<ShortcutAction*>(data);
+            },
+            G_CONNECT_DEFAULT);
+
+        gtk_grid_attach(
+            GTK_GRID(grid), button,
+            static_cast<int>(i % 3),
+            static_cast<int>(i / 3), 1, 1);
+    }
+
+    // Estilo visual propio de los mosaicos.
+    GtkCssProvider* shortcut_css = gtk_css_provider_new();
+
+    const gchar* shortcut_styles =
+        ".bacus-shortcut {"
+        "  border-radius: 12px;"
+        "  padding: 10px;"
+        "  border: 1px solid alpha(currentColor, 0.18);"
+        "  background-image: none;"
+        "  background-color: alpha(currentColor, 0.045);"
+        "  transition: background-color 150ms ease;"
+        "}"
+        ".bacus-shortcut:hover {"
+        "  background-color: alpha(currentColor, 0.13);"
+        "  border-color: alpha(currentColor, 0.38);"
+        "}"
+        ".bacus-shortcut-symbol {"
+        "  font-size: 25px;"
+        "  font-weight: bold;"
+        "}"
+        ".bacus-shortcut-name {"
+        "  font-weight: bold;"
+        "}"
+        ".bacus-shortcut-domain {"
+        "  font-size: 9px;"
+        "  opacity: 0.70;"
+        "}";
+
+    gtk_css_provider_load_from_data(
+        shortcut_css, shortcut_styles, -1, nullptr);
+
+    gtk_style_context_add_provider_for_screen(
+        gdk_screen_get_default(),
+        GTK_STYLE_PROVIDER(shortcut_css),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+
+    g_object_unref(shortcut_css);
+
+    gtk_box_pack_start(GTK_BOX(root), grid, FALSE, FALSE, 8);
 
     GtkWidget* company = gtk_label_new(bacus::core::COMPANY.data());
 
@@ -632,13 +1213,16 @@ GtkWidget* create_error_page(const std::string& uri) {
 
 } // namespace
 
-GtkWidget* create_internal_page(const std::string& uri) {
+GtkWidget* create_internal_page(
+    const std::string& uri,
+    InternalPageNavigate navigate
+) {
     if (uri == "about:blank") {
         return create_blank_page();
     }
 
-    if (uri == "about:home" || uri == "about:newtab") {
-        return create_home_page();
+    if (uri == "about:newtab") {
+        return create_home_page(navigate);
     }
 
     if (uri == "about:config" || uri == "about:settings") {
