@@ -7,7 +7,7 @@ namespace bacus::core {
 
 inline constexpr std::string_view BROWSER_NAME = "Bacus Explorer";
 
-inline constexpr std::string_view VERSION = "0.1.0";
+inline constexpr std::string_view VERSION = "1.0.0 RC1";
 
 inline constexpr std::string_view COMPANY = "Guafguaf Company";
 

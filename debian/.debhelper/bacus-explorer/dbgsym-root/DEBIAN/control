@@ -1,0 +1,13 @@
+Package: bacus-explorer-dbgsym
+Package-Type: ddeb
+Source: bacus-explorer
+Version: 1.0.0~rc1-1
+Auto-Built-Package: debug-symbols
+Architecture: amd64
+Maintainer: Ciberspar <gero.portela@icloud.com>
+Installed-Size: 551
+Depends: bacus-explorer (= 1.0.0~rc1-1)
+Section: debug
+Priority: optional
+Description: debug symbols for bacus-explorer
+Build-Ids: 082f579908c9a664402b58c407dcaf04be651fbd

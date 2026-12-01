@@ -1,0 +1,3 @@
+/usr/bin/bacus-explorer
+/usr/share/applications/bacus-explorer.desktop
+/usr/share/icons/hicolor/256x256/apps/bacus-explorer.png

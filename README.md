@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Engine-Chromium-4285F4?style=flat-square&logo=googlechrome&logoColor=white" alt="Chromium">
+  <img src="https://img.shields.io/badge/Engine-WebKitGTK-2A6DB2?style=flat-square" alt="WebKitGTK">
   <img src="https://img.shields.io/badge/Platform-Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux">
-  <img src="https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square" alt="Early Development">
+  <img src="https://img.shields.io/badge/Status-1.0%20RC1-orange?style=flat-square" alt="Early Development">
   <img src="https://img.shields.io/github/stars/ciberspar/bacus-explorer?style=flat-square&label=Stars" alt="GitHub Stars">
   <img src="https://img.shields.io/github/issues/ciberspar/bacus-explorer?style=flat-square&label=Issues" alt="GitHub Issues">
 </p>
@@ -54,7 +54,7 @@ Sus funcionalidades previstas incluyen:
 - Auditoría de contraseñas débiles o reutilizadas.
 - Copias de seguridad cifradas.
 
-La seguridad de las credenciales será independiente del motor Chromium.
+La seguridad de las credenciales será independiente del motor WebKitGTK.
 
 ## 🛡️ Seguridad
 
@@ -85,7 +85,7 @@ bacus-explorer/
 │   ├── tabs/
 │   ├── sessions/
 │   └── performance/
-├── chromium/
+├── webkitgtk/
 │   ├── engine/
 │   ├── process_manager/
 │   └── compatibility/
@@ -121,23 +121,23 @@ Esta es la arquitectura inicial prevista. Los módulos se implementarán gradual
 | Tecnología | Uso |
 |---|---|
 | C++20 | Lenguaje principal |
-| Chromium | Motor web |
+| WebKitGTK 4.1 | Motor web |
 | GTK | Interfaz gráfica Linux |
 | CMake | Sistema de compilación |
 | GitHub Actions | Integración continua y pruebas |
 
-La integración concreta de Chromium y sus dependencias se validará durante el desarrollo.
+La integración actual utiliza WebKitGTK 4.1 y sus dependencias del sistema.
 
 ## 🗺️ Hoja de ruta
 
 - [ ] **0.1** — Ventana principal y navegación.
-- [ ] **0.2** — Integración del motor Chromium.
+- [x] **Motor web** — Integración de WebKitGTK 4.1.
 - [ ] **0.3** — Seguridad, permisos y descargas.
 - [ ] **0.4** — Multimedia y compatibilidad web.
 - [ ] **0.5** — Gestión adaptativa de memoria.
 - [ ] **0.6** — Historial, marcadores y privacidad.
 - [ ] **0.7** — Primera versión de Bacus Vault.
-- [ ] **1.0** — Primera versión estable para Linux.
+- [ ] **1.0** — Primera versión estable para Linux (actualmente en RC1).
 
 ## 📜 Licencia
 

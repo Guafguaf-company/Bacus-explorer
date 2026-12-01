@@ -1,0 +1,8 @@
+bacus-explorer (1.0.0~rc1-1) noble; urgency=medium
+
+  * Primera versión candidata de Bacus Explorer 1.0.
+  * Integración del motor WebKitGTK 4.1.
+  * Empaquetado Debian para Ubuntu 24.04 LTS (Noble) y posteriores.
+  * Añadida la página de manual del navegador.
+
+ -- Ciberspar <gero.portela@icloud.com>  Mon, 30 Nov 2026 20:40:00 -0300

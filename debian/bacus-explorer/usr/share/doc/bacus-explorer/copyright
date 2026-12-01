@@ -1,0 +1,12 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Bacus Explorer
+Source: https://github.com/guafguaf-company/bacus-explorer
+
+Files: *
+Copyright: 2026 Guafguaf Company
+License: MPL-2.0
+ This program is free software; you can redistribute it and/or modify it
+ under the terms of the Mozilla Public License, version 2.0.
+ .
+ On Debian systems, the complete text of the Mozilla Public License 2.0
+ can be found in /usr/share/common-licenses/MPL-2.0.

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(BacusExplorer
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "Bacus Explorer - Guafguaf Company"
     LANGUAGES C CXX
 )
@@ -140,7 +140,7 @@ target_include_directories(bacus-explorer PRIVATE
 )
 
 target_compile_definitions(bacus-explorer PRIVATE
-    BACUS_EXPLORER_VERSION="${PROJECT_VERSION}"
+    BACUS_EXPLORER_VERSION="${PROJECT_VERSION} RC1"
 )
 
 # --------------------------------------------------

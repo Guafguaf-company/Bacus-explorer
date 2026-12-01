@@ -349,7 +349,7 @@ struct BrowserWindow::Impl {
 
         gtk_widget_set_hexpand(status_label, TRUE);
 
-        security_label = gtk_label_new("◈ Sin verificar");
+        security_label = gtk_label_new("🛡 Bacus Protection · Sin verificar");
 
         gtk_widget_set_halign(
             security_label, GTK_ALIGN_END);
@@ -612,6 +612,11 @@ struct BrowserWindow::Impl {
         return tabs[static_cast<std::size_t>(index)];
     }
 
+    bool is_active_tab(const TabState* tab) {
+        const auto active = current_tab();
+        return active && active.get() == tab;
+    }
+
     void set_status(const std::string& message) {
         gtk_label_set_text(
             GTK_LABEL(status_label), message.c_str());
@@ -624,7 +629,7 @@ struct BrowserWindow::Impl {
         if (!view) {
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#777777\">◈ Sin verificar</span>");
+                "<span foreground=\"#777777\">🛡 Bacus Protection · Sin verificar</span>");
             gtk_widget_set_tooltip_text(
                 security_label, "No hay una página web activa");
             return;
@@ -635,7 +640,7 @@ struct BrowserWindow::Impl {
         if (!uri) {
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#777777\">◈ Sin verificar</span>");
+                "<span foreground=\"#777777\">🛡 Bacus Protection · Sin verificar</span>");
             gtk_widget_set_tooltip_text(
                 security_label, "La página todavía no tiene dirección");
             return;
@@ -646,7 +651,7 @@ struct BrowserWindow::Impl {
         if (!scheme) {
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#777777\">◈ Página interna</span>");
+                "<span foreground=\"#777777\">🛡 Bacus Protection · Página interna</span>");
             gtk_widget_set_tooltip_text(
                 security_label, "Página interna de Bacus Explorer");
             return;
@@ -663,7 +668,7 @@ struct BrowserWindow::Impl {
         if (is_http) {
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#c62828\"><b>🐢🤬💢 @#%!? · 🛡 NO SEGURO</b></span>");
+                "<span foreground=\"#c62828\"><b>🐢🤬💢 @#%!? · 🛡 Bacus Protection · NO SEGURO</b></span>");
             gtk_widget_set_tooltip_text(
                 security_label,
                 "HTTP no cifra la conexión. No ingreses información privada.");
@@ -673,7 +678,7 @@ struct BrowserWindow::Impl {
         if (!is_https) {
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#777777\">◈ Sin verificar</span>");
+                "<span foreground=\"#777777\">🛡 Bacus Protection · Sin verificar</span>");
             gtk_widget_set_tooltip_text(
                 security_label,
                 "No se ha verificado un certificado HTTPS");
@@ -683,7 +688,7 @@ struct BrowserWindow::Impl {
         if (loading) {
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#777777\">◌ Verificando certificado...</span>");
+                "<span foreground=\"#777777\">🛡 Bacus Protection · Verificando certificado...</span>");
             gtk_widget_set_tooltip_text(
                 security_label,
                 "WebKit está comprobando la conexión HTTPS");
@@ -704,7 +709,7 @@ struct BrowserWindow::Impl {
 
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#16803c\"><b>🛡 HTTPS VERIFICADO</b></span>");
+                "<span foreground=\"#16803c\"><b>🛡 Bacus Protection · HTTPS VERIFICADO</b></span>");
 
             gtk_widget_set_tooltip_text(
                 security_label,
@@ -712,7 +717,7 @@ struct BrowserWindow::Impl {
         } else {
             gtk_label_set_markup(
                 GTK_LABEL(security_label),
-                "<span foreground=\"#c62828\"><b>🐢🤬💢 @#%!? · 🛡 NO VERIFICADO</b></span>");
+                "<span foreground=\"#c62828\"><b>🐢🤬💢 @#%!? · 🛡 Bacus Protection · NO VERIFICADO</b></span>");
 
             gtk_widget_set_tooltip_text(
                 security_label,
@@ -1019,9 +1024,12 @@ struct BrowserWindow::Impl {
                 const gchar* uri = webkit_web_view_get_uri(
                     WEBKIT_WEB_VIEW(object));
 
-                if (uri && tab->address.rfind("about:", 0) != 0) {
+                if (uri) {
                     tab->address = uri;
-                    tab->owner->update_address();
+
+                    if (tab->owner->is_active_tab(tab)) {
+                        tab->owner->update_address();
+                    }
                 }
             }), tab.get());
 
@@ -1029,8 +1037,12 @@ struct BrowserWindow::Impl {
             tab->web_view, "notify::title",
             G_CALLBACK(+[](GObject*, GParamSpec*, gpointer data) {
                 auto* tab = static_cast<TabState*>(data);
-                tab->owner->update_tab_title(
-                    tab->owner->current_tab());
+                const gchar* title =
+                    webkit_web_view_get_title(tab->web_view);
+
+                gtk_label_set_text(
+                    GTK_LABEL(tab->tab_title_label),
+                    title && *title ? title : "Nueva pestaña");
             }), tab.get());
 
         g_signal_connect(
@@ -1042,8 +1054,11 @@ struct BrowserWindow::Impl {
 
                 if (event == WEBKIT_LOAD_STARTED) {
                     tab->last_http_warning_uri.clear();
-                    tab->owner->set_status("Cargando...");
-                    tab->owner->update_security_indicator(view, true);
+
+                    if (tab->owner->is_active_tab(tab)) {
+                        tab->owner->set_status("Cargando...");
+                        tab->owner->update_security_indicator(view, true);
+                    }
                 } else if (event == WEBKIT_LOAD_FINISHED) {
                     const gchar* uri =
                         webkit_web_view_get_uri(view);
@@ -1052,16 +1067,15 @@ struct BrowserWindow::Impl {
                         tab->address = uri;
                     }
 
-                    tab->owner->update_address();
-                    tab->owner->update_tab_title(
-                        tab->owner->current_tab());
-
-                    tab->owner->update_navigation_buttons();
-                    tab->owner->update_security_indicator(view);
-                    tab->owner->set_status("Página cargada");
+                    if (tab->owner->is_active_tab(tab)) {
+                        tab->owner->update_address();
+                        tab->owner->update_navigation_buttons();
+                        tab->owner->update_security_indicator(view);
+                        tab->owner->set_status("Página cargada");
+                    }
 
                     // Aviso explicativo para conexiones HTTP sin cifrado TLS.
-                    if (uri) {
+                    if (uri && tab->owner->is_active_tab(tab)) {
                         gchar* scheme = g_uri_parse_scheme(uri);
 
                         if (scheme &&
@@ -1115,7 +1129,7 @@ struct BrowserWindow::Impl {
                            gpointer data) -> gboolean {
                 auto* tab = static_cast<TabState*>(data);
 
-                if (error) {
+                if (error && tab->owner->is_active_tab(tab)) {
                     tab->owner->set_status(
                         std::string("Error de carga: ") +
                         error->message);
