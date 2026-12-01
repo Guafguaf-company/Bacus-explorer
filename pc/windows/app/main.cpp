@@ -1,3 +1,4 @@
+```cpp
 #define UNICODE
 #define _UNICODE
 
@@ -7,7 +8,10 @@
 #include <WebKit/WKPage.h>
 #include <WebKit/WKPageConfigurationRef.h>
 #include <WebKit/WKURL.h>
+#include <WebKit/WKString.h>
 #include <WebKit/WKType.h>
+
+#include "internal_pages.hpp"
 
 #include <string>
 #include <cctype>
@@ -37,7 +41,6 @@ struct BrowserState {
 // --------------------------------------------------
 
 std::string to_utf8(const std::wstring& value) {
-
     if (value.empty()) {
         return {};
     }
@@ -83,13 +86,11 @@ std::string to_utf8(const std::wstring& value) {
 // --------------------------------------------------
 
 std::string encode_url_component(const std::string& input) {
-
     constexpr char HEX[] = "0123456789ABCDEF";
 
     std::string result;
 
     for (unsigned char character : input) {
-
         if (
             (character >= 'a' && character <= 'z') ||
             (character >= 'A' && character <= 'Z') ||
@@ -115,31 +116,28 @@ std::string encode_url_component(const std::string& input) {
 // --------------------------------------------------
 
 std::string normalize_address(std::wstring input) {
-
-    const auto first = input.find_first_not_of(
-        L" \t\r\n"
-    );
+    const auto first = input.find_first_not_of(L" \t\r\n");
 
     if (first == std::wstring::npos) {
-        return "https://www.google.com/";
+        return "about:newtab";
     }
 
-    const auto last = input.find_last_not_of(
-        L" \t\r\n"
-    );
+    const auto last = input.find_last_not_of(L" \t\r\n");
 
-    input = input.substr(
-        first,
-        last - first + 1
-    );
+    input = input.substr(first, last - first + 1);
 
     const std::string value = to_utf8(input);
 
     if (value.empty()) {
-        return "https://www.google.com/";
+        return "about:newtab";
     }
 
-    // Esquema explícito.
+    // Páginas internas de Bacus Explorer.
+    if (value.rfind("about:", 0) == 0) {
+        return value;
+    }
+
+    // Esquemas explícitos.
     if (
         value.find("://") != std::string::npos ||
         value.rfind("mailto:", 0) == 0 ||
@@ -157,9 +155,8 @@ std::string normalize_address(std::wstring input) {
         return "http://" + value;
     }
 
-    // Búsqueda.
+    // Búsqueda con espacios.
     if (value.find_first_of(" \t\r\n") != std::string::npos) {
-
         return
             "https://www.google.com/search?q=" +
             encode_url_component(value);
@@ -177,11 +174,47 @@ std::string normalize_address(std::wstring input) {
 }
 
 // --------------------------------------------------
+// INTERNAL PAGES
+// --------------------------------------------------
+
+bool navigate_internal_page(
+    BrowserState* state,
+    const std::string& uri
+) {
+    if (!state || !state->web_view) {
+        return false;
+    }
+
+    if (uri.rfind("about:", 0) != 0) {
+        return false;
+    }
+
+    const std::string html =
+        bacus::app::create_internal_page_html(uri);
+
+    WKStringRef html_string =
+        WKStringCreateWithUTF8CString(html.c_str());
+
+    if (!html_string) {
+        return false;
+    }
+
+    WKPageLoadHTMLString(
+        WKViewGetPage(state->web_view),
+        html_string,
+        nullptr
+    );
+
+    WKRelease(html_string);
+
+    return true;
+}
+
+// --------------------------------------------------
 // NAVIGATION
 // --------------------------------------------------
 
 void navigate(BrowserState* state) {
-
     if (
         !state ||
         !state->web_view ||
@@ -205,13 +238,15 @@ void navigate(BrowserState* state) {
         length + 1
     );
 
-    input.resize(
-        static_cast<size_t>(length)
-    );
+    input.resize(static_cast<size_t>(length));
 
-    const std::string address = normalize_address(
-        input
-    );
+    const std::string address =
+        normalize_address(input);
+
+    // Páginas internas.
+    if (navigate_internal_page(state, address)) {
+        return;
+    }
 
     WKURLRef url = WKURLCreateWithUTF8CString(
         address.c_str()
@@ -234,7 +269,6 @@ void navigate(BrowserState* state) {
 // --------------------------------------------------
 
 void resize_browser(BrowserState* state) {
-
     if (!state || !state->window) {
         return;
     }
@@ -252,7 +286,6 @@ void resize_browser(BrowserState* state) {
     const int address_width = width - 108;
 
     if (state->address) {
-
         SetWindowPos(
             state->address,
             nullptr,
@@ -265,7 +298,6 @@ void resize_browser(BrowserState* state) {
     }
 
     if (state->navigate_button) {
-
         SetWindowPos(
             state->navigate_button,
             nullptr,
@@ -278,7 +310,6 @@ void resize_browser(BrowserState* state) {
     }
 
     if (state->web_window) {
-
         SetWindowPos(
             state->web_window,
             nullptr,
@@ -303,7 +334,6 @@ LRESULT CALLBACK window_procedure(
     WPARAM w_param,
     LPARAM l_param
 ) {
-
     auto* state = reinterpret_cast<BrowserState*>(
         GetWindowLongPtrW(
             window,
@@ -314,10 +344,8 @@ LRESULT CALLBACK window_procedure(
     switch (message) {
 
     case WM_NCCREATE: {
-
-        auto* create = reinterpret_cast<CREATESTRUCTW*>(
-            l_param
-        );
+        auto* create =
+            reinterpret_cast<CREATESTRUCTW*>(l_param);
 
         state = static_cast<BrowserState*>(
             create->lpCreateParams
@@ -339,11 +367,10 @@ LRESULT CALLBACK window_procedure(
     // ----------------------------------------------
 
     case WM_CREATE: {
-
         state->address = CreateWindowExW(
             WS_EX_CLIENTEDGE,
             L"EDIT",
-            L"https://www.google.com/",
+            L"about:newtab",
             WS_CHILD |
             WS_VISIBLE |
             ES_AUTOHSCROLL,
@@ -352,7 +379,9 @@ LRESULT CALLBACK window_procedure(
             900,
             28,
             window,
-            reinterpret_cast<HMENU>(ADDRESS_ID),
+            reinterpret_cast<HMENU>(
+                static_cast<INT_PTR>(ADDRESS_ID)
+            ),
             GetModuleHandleW(nullptr),
             nullptr
         );
@@ -369,7 +398,9 @@ LRESULT CALLBACK window_procedure(
             84,
             28,
             window,
-            reinterpret_cast<HMENU>(NAVIGATE_ID),
+            reinterpret_cast<HMENU>(
+                static_cast<INT_PTR>(NAVIGATE_ID)
+            ),
             GetModuleHandleW(nullptr),
             nullptr
         );
@@ -381,12 +412,10 @@ LRESULT CALLBACK window_procedure(
             return -1;
         }
 
-        // WebKit configuration.
         WKPageConfigurationRef configuration =
             WKPageConfigurationCreate();
 
         if (!configuration) {
-
             MessageBoxW(
                 window,
                 L"No se pudo crear la configuración de WebKit.",
@@ -404,7 +433,6 @@ LRESULT CALLBACK window_procedure(
             WINDOW_HEIGHT
         };
 
-        // Crear vista WebKit nativa.
         state->web_view = WKViewCreate(
             browser_rect,
             configuration,
@@ -414,7 +442,6 @@ LRESULT CALLBACK window_procedure(
         WKRelease(configuration);
 
         if (!state->web_view) {
-
             MessageBoxW(
                 window,
                 L"No se pudo inicializar WebKit.",
@@ -430,13 +457,15 @@ LRESULT CALLBACK window_procedure(
         );
 
         if (!state->web_window) {
-
             MessageBoxW(
                 window,
                 L"No se pudo obtener la ventana de WebKit.",
                 L"Bacus Explorer",
                 MB_ICONERROR
             );
+
+            WKRelease(state->web_view);
+            state->web_view = nullptr;
 
             return -1;
         }
@@ -457,7 +486,10 @@ LRESULT CALLBACK window_procedure(
 
         resize_browser(state);
 
-        navigate(state);
+        navigate_internal_page(
+            state,
+            "about:newtab"
+        );
 
         return 0;
     }
@@ -467,34 +499,51 @@ LRESULT CALLBACK window_procedure(
     // ----------------------------------------------
 
     case WM_SIZE:
-
         resize_browser(state);
-
         return 0;
 
     // ----------------------------------------------
-    // NAVIGATION BUTTON
+    // NAVIGATION
     // ----------------------------------------------
 
     case WM_COMMAND:
-
         if (
             LOWORD(w_param) == NAVIGATE_ID &&
             HIWORD(w_param) == BN_CLICKED
         ) {
             navigate(state);
+            return 0;
+        }
+
+        if (
+            LOWORD(w_param) == ADDRESS_ID &&
+            HIWORD(w_param) == EN_KILLFOCUS
+        ) {
+            return 0;
         }
 
         return 0;
+
+    // ----------------------------------------------
+    // ENTER IN ADDRESS BAR
+    // ----------------------------------------------
+
+    case WM_KEYDOWN:
+        if (
+            w_param == VK_RETURN &&
+            GetFocus() == state->address
+        ) {
+            navigate(state);
+            return 0;
+        }
+        break;
 
     // ----------------------------------------------
     // CLOSE
     // ----------------------------------------------
 
     case WM_DESTROY:
-
         if (state && state->web_view) {
-
             WKPageClose(
                 WKViewGetPage(state->web_view)
             );
@@ -506,11 +555,9 @@ LRESULT CALLBACK window_procedure(
         }
 
         PostQuitMessage(0);
-
         return 0;
 
     case WM_NCDESTROY:
-
         SetWindowLongPtrW(
             window,
             GWLP_USERDATA,
@@ -525,7 +572,6 @@ LRESULT CALLBACK window_procedure(
         );
 
     default:
-
         return DefWindowProcW(
             window,
             message,
@@ -533,6 +579,13 @@ LRESULT CALLBACK window_procedure(
             l_param
         );
     }
+
+    return DefWindowProcW(
+        window,
+        message,
+        w_param,
+        l_param
+    );
 }
 
 } // namespace
@@ -547,12 +600,12 @@ int WINAPI wWinMain(
     PWSTR,
     int show_command
 ) {
-
     WNDCLASSEXW window_class{};
 
     window_class.cbSize = sizeof(window_class);
     window_class.lpfnWndProc = window_procedure;
     window_class.hInstance = instance;
+
     window_class.hCursor = LoadCursorW(
         nullptr,
         IDC_ARROW
@@ -607,7 +660,6 @@ int WINAPI wWinMain(
             0
         ) > 0
     ) {
-
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
@@ -616,3 +668,4 @@ int WINAPI wWinMain(
         message.wParam
     );
 }
+```
