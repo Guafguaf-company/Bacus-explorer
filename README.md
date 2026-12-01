@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  **Un navegador independiente. Un ecosistema abierto. Una experiencia segura.**
+  ** Un navegador independiente. Un ecosistema abierto. Una experiencia segura. **
 </p>
 
 ---
