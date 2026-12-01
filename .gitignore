@@ -12,3 +12,6 @@ backup/
 
 # Local editor files
 *.user
+
+# CMake generated build directories
+obj-*/

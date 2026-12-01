@@ -26,7 +26,10 @@ jobs:
             cmake \
             clang-tidy \
             pkg-config \
-            libgtk-3-dev
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libjson-glib-dev
 
       - name: Configure
         run: |
@@ -41,7 +44,7 @@ jobs:
         shell: bash
         run: |
           mapfile -t files < <(
-            find app tests -type f -name '*.cpp' 2>/dev/null | sort
+            find pc/linux/app pc/common/core tests -type f -name '*.cpp' 2>/dev/null | sort
           )
 
           if [ "${#files[@]}" -eq 0 ]; then
