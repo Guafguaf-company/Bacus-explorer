@@ -23,23 +23,209 @@ message(STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR}")
 message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
 
 # --------------------------------------------------
-# CURRENT IMPLEMENTED PLATFORM: LINUX
-# --------------------------------------------------
-
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR
-        "This version currently implements Linux only. "
-        "Other platform backends are planned."
-    )
-endif()
-
-# --------------------------------------------------
-# DIRECTORIES
+# COMMON DIRECTORIES
 # --------------------------------------------------
 
 set(BACUS_PC_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/pc"
 )
+
+set(BACUS_COMMON_CORE_DIR
+    "${BACUS_PC_DIR}/common/core"
+)
+
+# --------------------------------------------------
+# COMPILER WARNINGS
+# --------------------------------------------------
+
+function(bacus_set_warnings target)
+
+    if(MSVC)
+        target_compile_options(${target} PRIVATE
+            /W4
+            /permissive-
+        )
+    else()
+        target_compile_options(${target} PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+        )
+    endif()
+
+endfunction()
+
+# ==================================================
+# WINDOWS
+# Native WebKit port
+# ==================================================
+
+if(WIN32)
+
+    message(STATUS "Configuring Bacus Explorer for Windows")
+
+    # --------------------------------------------------
+    # ARCHITECTURE
+    # --------------------------------------------------
+
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR
+            "Bacus Explorer Windows requires 64-bit architecture."
+        )
+    endif()
+
+    if(NOT MSVC)
+        message(FATAL_ERROR
+            "The Windows WebKit port currently requires MSVC."
+        )
+    endif()
+
+    # --------------------------------------------------
+    # WEBKIT CONFIGURATION
+    # --------------------------------------------------
+
+    set(BACUS_WEBKIT_INCLUDE_DIR "" CACHE PATH
+        "WebKit Windows headers directory"
+    )
+
+    set(BACUS_WEBKIT_LIBRARY "" CACHE FILEPATH
+        "WebKit2 import library"
+    )
+
+    set(BACUS_WEBKIT_RUNTIME_DIR "" CACHE PATH
+        "WebKit Windows runtime directory"
+    )
+
+    if(NOT EXISTS "${BACUS_WEBKIT_INCLUDE_DIR}/WebKit/WKView.h")
+        message(FATAL_ERROR
+            "WebKit headers not found. "
+            "Set BACUS_WEBKIT_INCLUDE_DIR."
+        )
+    endif()
+
+    if(NOT EXISTS "${BACUS_WEBKIT_LIBRARY}")
+        message(FATAL_ERROR
+            "WebKit2 library not found. "
+            "Set BACUS_WEBKIT_LIBRARY."
+        )
+    endif()
+
+    # --------------------------------------------------
+    # WINDOWS SOURCES
+    # --------------------------------------------------
+
+    set(BACUS_WINDOWS_DIR
+        "${BACUS_PC_DIR}/windows"
+    )
+
+    set(BACUS_WINDOWS_APP_DIR
+        "${BACUS_WINDOWS_DIR}/app"
+    )
+
+    set(BACUS_WINDOWS_SOURCES
+        "${BACUS_WINDOWS_APP_DIR}/main.cpp"
+    )
+
+    foreach(source IN LISTS BACUS_WINDOWS_SOURCES)
+        if(NOT EXISTS "${source}")
+            message(FATAL_ERROR
+                "Missing Windows source file: ${source}"
+            )
+        endif()
+    endforeach()
+
+    # --------------------------------------------------
+    # EXECUTABLE
+    # --------------------------------------------------
+
+    add_executable(bacus-explorer WIN32
+        ${BACUS_WINDOWS_SOURCES}
+    )
+
+    target_include_directories(bacus-explorer PRIVATE
+        "${BACUS_WEBKIT_INCLUDE_DIR}"
+        "${BACUS_COMMON_CORE_DIR}"
+    )
+
+    target_compile_definitions(bacus-explorer PRIVATE
+        UNICODE
+        _UNICODE
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        BACUS_EXPLORER_VERSION="${PROJECT_VERSION}"
+        BACUS_PLATFORM_WINDOWS
+        BACUS_BROWSER_WEBKIT
+    )
+
+    target_link_libraries(bacus-explorer PRIVATE
+        "${BACUS_WEBKIT_LIBRARY}"
+        user32
+        gdi32
+        comctl32
+        shell32
+        ole32
+    )
+
+    bacus_set_warnings(bacus-explorer)
+
+    # --------------------------------------------------
+    # WINDOWS INSTALLATION
+    # --------------------------------------------------
+
+    install(TARGETS bacus-explorer
+        RUNTIME DESTINATION .
+    )
+
+    if(BACUS_WEBKIT_RUNTIME_DIR)
+
+        if(NOT IS_DIRECTORY "${BACUS_WEBKIT_RUNTIME_DIR}")
+            message(FATAL_ERROR
+                "WebKit runtime directory does not exist."
+            )
+        endif()
+
+        install(DIRECTORY
+            "${BACUS_WEBKIT_RUNTIME_DIR}/"
+            DESTINATION .
+        )
+
+    endif()
+
+    # --------------------------------------------------
+    # WINDOWS INFORMATION
+    # --------------------------------------------------
+
+    set(BACUS_BROWSER_BACKEND "WebKit Windows")
+
+    message(STATUS "Bacus Explorer Windows configuration:")
+    message(STATUS "  Version: ${PROJECT_VERSION}")
+    message(STATUS "  Architecture: x64")
+    message(STATUS "  Compiler: MSVC")
+    message(STATUS "  Browser backend: ${BACUS_BROWSER_BACKEND}")
+    message(STATUS "  WebKit: enabled")
+    message(STATUS "  GTK: disabled")
+    message(STATUS "  Tests: disabled for this backend")
+
+    return()
+
+endif()
+
+# ==================================================
+# LINUX
+# WebKitGTK 4.1
+# ==================================================
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR
+        "Unsupported platform: ${CMAKE_SYSTEM_NAME}"
+    )
+endif()
+
+message(STATUS "Configuring Bacus Explorer for Linux")
+
+# --------------------------------------------------
+# LINUX DIRECTORIES
+# --------------------------------------------------
 
 set(BACUS_LINUX_DIR
     "${BACUS_PC_DIR}/linux"
@@ -47,10 +233,6 @@ set(BACUS_LINUX_DIR
 
 set(BACUS_APP_DIR
     "${BACUS_LINUX_DIR}/app"
-)
-
-set(BACUS_COMMON_CORE_DIR
-    "${BACUS_PC_DIR}/common/core"
 )
 
 # --------------------------------------------------
@@ -75,7 +257,7 @@ pkg_check_modules(JSONGLIB REQUIRED IMPORTED_TARGET
     json-glib-1.0
 )
 
-set(BACUS_BROWSER_BACKEND "WebKitGTK")
+set(BACUS_BROWSER_BACKEND "WebKitGTK 4.1")
 
 # --------------------------------------------------
 # INCLUDE DIRECTORIES
@@ -101,18 +283,7 @@ if(BUILD_TESTING)
         ${BACUS_INCLUDE_DIRS}
     )
 
-    if(MSVC)
-        target_compile_options(bacus-config-tests PRIVATE
-            /W4
-            /permissive-
-        )
-    else()
-        target_compile_options(bacus-config-tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-        )
-    endif()
+    bacus_set_warnings(bacus-config-tests)
 
     add_test(
         NAME BacusConfigTests
@@ -140,7 +311,9 @@ target_include_directories(bacus-explorer PRIVATE
 )
 
 target_compile_definitions(bacus-explorer PRIVATE
-    BACUS_EXPLORER_VERSION="${PROJECT_VERSION} RC1"
+    BACUS_EXPLORER_VERSION="${PROJECT_VERSION}"
+    BACUS_PLATFORM_LINUX
+    BACUS_BROWSER_WEBKIT
 )
 
 # --------------------------------------------------
@@ -153,6 +326,8 @@ target_link_libraries(bacus-explorer PRIVATE
     PkgConfig::LIBSOUP
     PkgConfig::JSONGLIB
 )
+
+bacus_set_warnings(bacus-explorer)
 
 # --------------------------------------------------
 # LINUX DESKTOP INTEGRATION
@@ -171,23 +346,6 @@ install(FILES
     "${BACUS_LINUX_DIR}/resources/icons/hicolor/256x256/apps/bacus-explorer.png"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
 )
-
-# --------------------------------------------------
-# COMPILER WARNINGS
-# --------------------------------------------------
-
-if(MSVC)
-    target_compile_options(bacus-explorer PRIVATE
-        /W4
-        /permissive-
-    )
-else()
-    target_compile_options(bacus-explorer PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
-    )
-endif()
 
 # --------------------------------------------------
 # BUILD INFORMATION
