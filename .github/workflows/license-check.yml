@@ -19,17 +19,27 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Verify license file
+        shell: bash
         run: |
-          test -f LICENSE || test -f LICENSE.md
+          set -euo pipefail
 
-          if ! grep -q "Mozilla Public License" LICENSE*; then
-            echo "MPL-2.0 license text was not found."
+          if [[ -f LICENSE ]]; then
+            LICENSE_FILE="LICENSE"
+          elif [[ -f LICENSE.md ]]; then
+            LICENSE_FILE="LICENSE.md"
+          else
+            echo "License file not found."
             exit 1
           fi
 
-          if ! grep -q "Version 2.0" LICENSE*; then
+          grep -Fq "Mozilla Public License" "$LICENSE_FILE" || {
+            echo "MPL license text was not found."
+            exit 1
+          }
+
+          grep -Fq "Version 2.0" "$LICENSE_FILE" || {
             echo "Expected MPL version 2.0."
             exit 1
-          fi
+          }
 
           echo "Repository license file detected: MPL-2.0"
