@@ -10,8 +10,8 @@
   <img src="https://img.shields.io/badge/Engine-WebKitGTK%204.1-2A6DB2?style=flat-square" alt="WebKitGTK 4.1">
   <img src="https://img.shields.io/badge/Platform-Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux">
   <img src="https://img.shields.io/badge/Status-1.0%20RC1-orange?style=flat-square" alt="Release Candidate">
-  <img src="https://img.shields.io/github/stars/ciberspar/bacus-explorer?style=flat-square&label=Stars" alt="GitHub Stars">
-  <img src="https://img.shields.io/github/issues/ciberspar/bacus-explorer?style=flat-square&label=Issues" alt="GitHub Issues">
+  <img src="https://img.shields.io/github/stars/Guafguaf-company/bacus-explorer?style=flat-square&label=Stars" alt="GitHub Stars">
+  <img src="https://img.shields.io/github/issues/Guafguaf-company/bacus-explorer?style=flat-square&label=Issues" alt="GitHub Issues">
 </p>
 
 <p align="center">
