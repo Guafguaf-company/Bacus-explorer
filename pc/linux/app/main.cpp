@@ -1,5 +1,6 @@
 #include "browser_window.hpp"
 #include "command_line.hpp"
+#include "bacus-core/browser_config.hpp"
 
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
@@ -71,7 +72,7 @@ int main(int argc, char** argv) {
 
     if (command_line.show_version) {
         std::cout << "Bacus Explorer "
-                  << BACUS_EXPLORER_VERSION << '\n';
+                  << bacus::core::VERSION << '\n';
         return 0;
     }
 

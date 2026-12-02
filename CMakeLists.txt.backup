@@ -1,169 +1,203 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(BacusExplorer
-    VERSION 0.1.0
-    DESCRIPTION "Bacus Explorer - Guafguaf Company"
+    VERSION 1.0.0
+    DESCRIPTION "Bacus Explorer"
     LANGUAGES C CXX
 )
 
-# --------------------------------------------------
-# C++ STANDARD
-# --------------------------------------------------
+# ============================================================
+# GENERAL CONFIGURATION
+# ============================================================
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-include(CTest)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTORCC ON)
 
-# --------------------------------------------------
-# PLATFORM DETECTION
-# --------------------------------------------------
+include(GNUInstallDirs)
 
-message(STATUS "Bacus Explorer ${PROJECT_VERSION}")
-message(STATUS "Platform: ${CMAKE_SYSTEM_NAME}")
-message(STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR}")
-message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
+# ============================================================
+# OPERATING SYSTEM DETECTION
+# ============================================================
 
-if(NOT CMAKE_SYSTEM_NAME MATCHES
-    "^(Linux|Windows|Darwin|FreeBSD|OpenBSD|NetBSD)$"
-)
-    message(FATAL_ERROR
-        "Unsupported platform: ${CMAKE_SYSTEM_NAME}"
-    )
-endif()
+if(WIN32)
+    message(STATUS "Bacus Explorer: Windows detected")
 
-# --------------------------------------------------
-# BROWSER ENGINE BACKEND
-# --------------------------------------------------
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-
-    set(BACUS_BROWSER_BACKEND "WebKitGTK")
-
-    find_package(PkgConfig REQUIRED)
-
-    pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET
-        gtk+-3.0
+    add_compile_definitions(
+        BACUS_PLATFORM_WINDOWS
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _WIN32_WINNT=0x0A00
+        WINVER=0x0A00
     )
 
-    pkg_check_modules(WEBKITGTK REQUIRED IMPORTED_TARGET
-        webkit2gtk-4.1
+elseif(APPLE)
+    message(STATUS "Bacus Explorer: macOS detected")
+
+    add_compile_definitions(
+        BACUS_PLATFORM_MACOS
     )
 
-else()
+elseif(UNIX)
+    message(STATUS "Bacus Explorer: Linux/BSD detected")
 
-    message(FATAL_ERROR
-        "Bacus Explorer currently implements the WebKitGTK backend on Linux. "
-        "A native browser backend for ${CMAKE_SYSTEM_NAME} has not been implemented yet."
+    add_compile_definitions(
+        BACUS_PLATFORM_UNIX
     )
 
 endif()
 
-# --------------------------------------------------
-# COMMON INCLUDE DIRECTORIES
-# --------------------------------------------------
+# ============================================================
+# ARCHITECTURE
+# ============================================================
 
-set(BACUS_INCLUDE_DIRS
-    "${CMAKE_CURRENT_SOURCE_DIR}"
+if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR
+        "Bacus Explorer requires 64-bit Windows."
+    )
+endif()
+
+# ============================================================
+# QT
+# ============================================================
+
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS
+    Core
+    Gui
+    Widgets
 )
 
-# --------------------------------------------------
-# TESTS
-# --------------------------------------------------
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS
+    Core
+    Gui
+    Widgets
+)
 
-if(BUILD_TESTING)
+# ============================================================
+# WEBKIT
+# ============================================================
 
-    add_executable(bacus-config-tests
-        tests/config_tests.cpp
-        app/command_line.cpp
-    )
+if(WIN32)
+    message(STATUS "Configuring WebKit for Windows")
 
-    target_include_directories(bacus-config-tests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-    )
+    find_package(PkgConfig QUIET)
 
-    if(MSVC)
-        target_compile_options(bacus-config-tests PRIVATE
-            /W4
-            /permissive-
-        )
-    else()
-        target_compile_options(bacus-config-tests PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
+    find_package(WebKit2 QUIET)
+
+    if(NOT WebKit2_FOUND)
+        message(WARNING
+            "Windows WebKit backend requires a compatible "
+            "WebKit WinCairo SDK and integration."
         )
     endif()
 
-    add_test(
-        NAME BacusConfigTests
-        COMMAND bacus-config-tests
+elseif(UNIX AND NOT APPLE)
+    message(STATUS "Configuring WebKitGTK")
+
+    find_package(PkgConfig REQUIRED)
+
+    pkg_check_modules(WEBKIT2 REQUIRED
+        IMPORTED_TARGET
+        webkit2gtk-4.1
     )
 
 endif()
 
-# --------------------------------------------------
-# BACUS EXPLORER
-# --------------------------------------------------
+# ============================================================
+# SOURCE FILES
+# ============================================================
 
-add_executable(bacus-explorer
-    app/main.cpp
-    app/command_line.cpp
-    app/preferences.cpp
-    app/browser_window.cpp
-    app/internal_pages.cpp
-    app/downloads_window.cpp
+file(GLOB_RECURSE BACUS_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
 
-target_include_directories(bacus-explorer PRIVATE
-    ${BACUS_INCLUDE_DIRS}
+file(GLOB_RECURSE BACUS_HEADERS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
 )
 
-target_compile_definitions(bacus-explorer PRIVATE
-    BACUS_EXPLORER_VERSION="${PROJECT_VERSION}"
+file(GLOB_RECURSE BACUS_RESOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/*.qrc"
 )
 
-# --------------------------------------------------
-# LINK LIBRARIES
-# --------------------------------------------------
+# ============================================================
+# EXECUTABLE
+# ============================================================
 
-target_link_libraries(bacus-explorer PRIVATE
-    PkgConfig::GTK3
-    PkgConfig::WEBKITGTK
-)
-
-# --------------------------------------------------
-# COMPILER WARNINGS
-# --------------------------------------------------
-
-if(MSVC)
-
-    target_compile_options(bacus-explorer PRIVATE
-        /W4
-        /permissive-
+if(WIN32)
+    add_executable(BacusExplorer WIN32
+        ${BACUS_SOURCES}
+        ${BACUS_HEADERS}
+        ${BACUS_RESOURCES}
     )
-
 else()
-
-    target_compile_options(bacus-explorer PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
+    add_executable(BacusExplorer
+        ${BACUS_SOURCES}
+        ${BACUS_HEADERS}
+        ${BACUS_RESOURCES}
     )
-
 endif()
 
-# --------------------------------------------------
-# BUILD INFORMATION
-# --------------------------------------------------
+# ============================================================
+# QT LINKING
+# ============================================================
 
-message(STATUS "Bacus Explorer configuration:")
-message(STATUS "  Version: ${PROJECT_VERSION}")
-message(STATUS "  Platform: ${CMAKE_SYSTEM_NAME}")
-message(STATUS "  Architecture: ${CMAKE_SYSTEM_PROCESSOR}")
-message(STATUS "  C++ Standard: ${CMAKE_CXX_STANDARD}")
-message(STATUS "  Browser backend: ${BACUS_BROWSER_BACKEND}")
-message(STATUS "  GTK3: enabled")
-message(STATUS "  WebKitGTK: enabled")
-message(STATUS "  Tests: ${BUILD_TESTING}")
+target_link_libraries(BacusExplorer PRIVATE
+    Qt${QT_VERSION_MAJOR}::Core
+    Qt${QT_VERSION_MAJOR}::Gui
+    Qt${QT_VERSION_MAJOR}::Widgets
+)
+
+# ============================================================
+# WEBKIT LINKING
+# ============================================================
+
+if(UNIX AND NOT APPLE)
+    target_link_libraries(BacusExplorer PRIVATE
+        PkgConfig::WEBKIT2
+    )
+endif()
+
+# ============================================================
+# WINDOWS LIBRARIES
+# ============================================================
+
+if(WIN32)
+    target_link_libraries(BacusExplorer PRIVATE
+        user32
+        gdi32
+        shell32
+        ole32
+        oleaut32
+        uuid
+        comctl32
+        winhttp
+        ws2_32
+    )
+
+    set_target_properties(BacusExplorer PROPERTIES
+        OUTPUT_NAME "BacusExplorer"
+    )
+endif()
+
+# ============================================================
+# INSTALLATION
+# ============================================================
+
+install(TARGETS BacusExplorer
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    BUNDLE DESTINATION .
+)
+
+message(STATUS "===================================")
+message(STATUS "Bacus Explorer configuration")
+message(STATUS "Version: ${PROJECT_VERSION}")
+message(STATUS "Platform: ${CMAKE_SYSTEM_NAME}")
+message(STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+message(STATUS "===================================")

@@ -1,4 +1,3 @@
-  ```cmake
 cmake_minimum_required(VERSION 3.21)
 
 project(BacusExplorer
@@ -108,6 +107,8 @@ elseif(UNIX AND NOT APPLE)
         webkit2gtk-4.1
     )
 
+    pkg_check_modules(JSON_GLIB REQUIRED IMPORTED_TARGET json-glib-1.0)
+
 endif()
 
 # ============================================================
@@ -115,21 +116,17 @@ endif()
 # ============================================================
 
 file(GLOB_RECURSE BACUS_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pc/linux/app/*.cpp"
 )
 
 file(GLOB_RECURSE BACUS_HEADERS CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pc/linux/app/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pc/linux/app/*.hpp"
 )
 
 file(GLOB_RECURSE BACUS_RESOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/*.qrc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/pc/linux/app/*.qrc"
 )
-
-# ============================================================
-# EXECUTABLE
-# ============================================================
 
 if(WIN32)
     add_executable(BacusExplorer WIN32
@@ -142,6 +139,16 @@ else()
         ${BACUS_SOURCES}
         ${BACUS_HEADERS}
         ${BACUS_RESOURCES}
+    )
+endif()
+
+if(UNIX AND NOT APPLE)
+    target_include_directories(BacusExplorer PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/pc/common/core"
+    )
+
+    target_link_libraries(BacusExplorer PRIVATE
+        PkgConfig::JSON_GLIB
     )
 endif()
 
@@ -202,4 +209,3 @@ message(STATUS "Version: ${PROJECT_VERSION}")
 message(STATUS "Platform: ${CMAKE_SYSTEM_NAME}")
 message(STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR}")
 message(STATUS "===================================")
-```
